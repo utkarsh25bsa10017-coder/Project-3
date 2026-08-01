@@ -43,10 +43,17 @@ export default async function handler(req, res) {
 
   const email = body.email.toLowerCase().trim();
 
-  const existing = await prisma.user.findUnique({
-    where: { email },
-    select: { id: true },
-  });
+  let existing;
+  try {
+    existing = await prisma.user.findUnique({
+      where: { email },
+      select: { id: true },
+    });
+  } catch (err) {
+    // eslint-disable-next-line no-console
+    console.error('Database unavailable during sign-up:', err);
+    return sendError(res, 503, 'Service unavailable. Please try again later.');
+  }
 
   if (existing) {
     return sendError(res, 409, 'An account with this email already exists');
