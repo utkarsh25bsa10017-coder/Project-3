@@ -8,13 +8,11 @@ export default withAuth(
   {
     callbacks: {
       authorized({ req, token }) {
-        // Public pages and all API routes are handled by their own auth checks.
-        const publicPaths = ['/', '/auth'];
-        const isPublic = publicPaths.some((path) =>
-          req.nextUrl.pathname.startsWith(path)
-        );
-        if (isPublic || req.nextUrl.pathname.startsWith('/api')) return true;
-        return token !== null;
+        // Public pages only; API routes are excluded by the matcher and
+        // handle their own auth checks.
+        const { pathname } = req.nextUrl;
+        const isPublic = pathname === '/' || pathname.startsWith('/auth');
+        return isPublic || !!token;
       },
     },
   }

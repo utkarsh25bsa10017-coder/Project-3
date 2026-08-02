@@ -26,7 +26,7 @@ export default function ChatMessage({ message }) {
       >
         <div className={`prose-custom ${isUser ? 'text-white' : ''}`}>
           {message.content.split('\n').map((paragraph, idx) => (
-            <p key={idx} className={isUser ? 'text-white/90' : ''}>
+            <p key={`${message.id || 'msg'}-${idx}`} className={isUser ? 'text-white/90' : ''}>
               {paragraph}
             </p>
           ))}

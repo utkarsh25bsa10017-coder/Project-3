@@ -17,12 +17,12 @@ export default function ChunkSourceList({ sources }) {
       <ul className="space-y-2">
         {visibleSources.map((source, idx) => (
           <li
-            key={idx}
+            key={source.chunkIndex ?? idx}
             className="bg-slate-50 border border-slate-100 rounded-lg p-3"
           >
             <div className="flex items-center justify-between text-xs text-slate-500 mb-1">
               <span>Chunk {source.chunkIndex}</span>
-              {source.pageNumber && <span>Page {source.pageNumber}</span>}
+              {source.pageNumber != null && <span>Page {source.pageNumber}</span>}
               <span>Similarity {(source.similarity * 100).toFixed(1)}%</span>
             </div>
             <p className="text-slate-700 line-clamp-3">{source.content}</p>

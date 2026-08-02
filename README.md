@@ -59,16 +59,18 @@ openssl rand -base64 32
 
 ### 3. Prepare the database
 
-Enable `pgvector` in your Postgres database:
-
-```sql
-CREATE EXTENSION IF NOT EXISTS vector;
-```
-
-Then push the Prisma schema:
+Push the Prisma schema:
 
 ```bash
 npx prisma db push
+```
+
+Then run the pgvector setup script. It enables the `vector` extension, adds the
+`embedding vector(1536)` column (Prisma cannot create `Unsupported` columns),
+and creates the similarity-search index:
+
+```bash
+psql "$DATABASE_URL" -f sql/enable-pgvector.sql
 ```
 
 ### 4. Run the development server
@@ -99,5 +101,5 @@ styles/              # Tailwind entry CSS
 
 ## Notes
 
-- Uploaded files are temporarily stored in `tmp/uploads/`. For production deployments, replace this with an object store (S3, R3, etc.) or process uploads in a background job queue.
+- Uploaded files are temporarily stored in `tmp/uploads/` on local disk. This works for local development and single-server deployments, but serverless platforms like Vercel have no persistent filesystem — replace this with an object store (S3, R2, etc.) or process uploads in a background job queue for those deployments.
 - The in-memory rate limiter works for single-instance deployments. For multi-instance production environments, replace it with a Redis-backed store such as Upstash Redis.

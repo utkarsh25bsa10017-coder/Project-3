@@ -74,7 +74,7 @@ export default async function handler(req, res) {
   }
 
   const rateLimit = checkRateLimit({
-    key: getRateLimitKey(req, `chat:${session.user.id}`, session.user.id),
+    key: getRateLimitKey(req, 'chat', session.user.id),
     limit: Number(process.env.RATE_LIMIT_CHAT || '30'),
     windowMs: Number(process.env.RATE_LIMIT_WINDOW_MS || '60000'),
   });
@@ -116,7 +116,7 @@ export default async function handler(req, res) {
       documentId: document.id,
       queryEmbedding,
       topK: 5,
-      similarityThreshold: 0.7,
+      similarityThreshold: 0.3,
     });
 
     const ctx = buildContext(chunks);

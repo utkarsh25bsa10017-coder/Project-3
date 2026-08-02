@@ -18,11 +18,12 @@ const styles = {
 };
 
 export function Alert({ type = 'info', title, children, className }) {
-  const Icon = icons[type];
+  const safeType = styles[type] ? type : 'info';
+  const Icon = icons[safeType];
   return (
     <div
       className={twMerge(
-        clsx('rounded-xl border p-4 flex gap-3', styles[type]),
+        clsx('rounded-xl border p-4 flex gap-3', styles[safeType]),
         className
       )}
       role="alert"

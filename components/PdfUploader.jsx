@@ -2,9 +2,9 @@ import React, { useRef, useState } from 'react';
 import { Upload, File, X, Check } from 'lucide-react';
 import { Button } from './ui/Button';
 import { Alert } from './ui/Alert';
-import { MAX_UPLOAD_SIZE_MB } from '../lib/validation';
 
 const ALLOWED_TYPE = 'application/pdf';
+const MAX_UPLOAD_SIZE_MB = Number(process.env.NEXT_PUBLIC_MAX_UPLOAD_SIZE_MB) || 5;
 
 export default function PdfUploader({ onUpload, isUploading }) {
   const fileInput = useRef(null);
@@ -49,9 +49,11 @@ export default function PdfUploader({ onUpload, isUploading }) {
     if (!selectedFile) return;
     setError(null);
     try {
-      await onUpload(selectedFile);
-      setSelectedFile(null);
-      if (fileInput.current) fileInput.current.value = '';
+      const ok = await onUpload(selectedFile);
+      if (ok !== false) {
+        setSelectedFile(null);
+        if (fileInput.current) fileInput.current.value = '';
+      }
     } catch (err) {
       setError(err.message || 'Upload failed. Please try again.');
     }
@@ -69,6 +71,12 @@ export default function PdfUploader({ onUpload, isUploading }) {
         onDragOver={(e) => e.preventDefault()}
         onDrop={handleDrop}
         onClick={() => fileInput.current?.click()}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            fileInput.current?.click();
+          }
+        }}
         className={`
           relative border-2 border-dashed rounded-2xl p-8 text-center cursor-pointer transition
           ${selectedFile ? 'border-primary-500 bg-primary-50' : 'border-slate-300 hover:border-primary-400 hover:bg-slate-50'}

@@ -60,11 +60,12 @@ export default function DocumentCard({ document, onDelete, isDeleting }) {
 
       <div className="mt-5 flex items-center gap-3">
         {isReady ? (
-          <Link href={`/chat/${document.id}`} className="flex-1">
-            <Button variant="primary" className="w-full">
-              <MessageSquare className="w-4 h-4" />
-              Chat
-            </Button>
+          <Link
+            href={`/chat/${document.id}`}
+            className="flex-1 inline-flex items-center justify-center gap-2 font-medium rounded-lg transition focus:outline-none focus:ring-2 focus:ring-offset-2 bg-primary-600 text-white hover:bg-primary-700 focus:ring-primary-500 px-4 py-2 text-base"
+          >
+            <MessageSquare className="w-4 h-4" />
+            Chat
           </Link>
         ) : (
           <Button variant="secondary" className="flex-1" disabled>

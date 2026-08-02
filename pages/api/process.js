@@ -1,5 +1,7 @@
+const crypto = require('crypto');
 const fs = require('fs/promises');
 const path = require('path');
+const { Prisma } = require('@prisma/client');
 const { getServerSession } = require('next-auth');
 const { authOptions } = require('./auth/[...nextauth]');
 const { prisma } = require('../../lib/prisma');
@@ -18,14 +20,69 @@ const { embedBatch } = require('../../lib/embedder');
  * @param {string} params.filePath
  */
 async function processDocument({ documentId, filePath }) {
-  await prisma.document.update({
-    where: { id: documentId },
-    data: { processingStatus: 'PROCESSING' },
-  });
-
-  let parsed;
+  // Any failure below marks the document FAILED so it can be retried.
   try {
-    parsed = await parsePdf(filePath);
+    const parsed = await parsePdf(filePath);
+
+    const { chunks, truncated, totalTokens } = chunkText(parsed.text);
+    if (chunks.length === 0) {
+      throw new Error('No usable text chunks found.');
+    }
+
+    // Generate embeddings in batches.
+    // Note: embedder.js guarantees finite, 1536-dimension vectors.
+    const batchSize = 96;
+    const chunkRecords = [];
+    for (let i = 0; i < chunks.length; i += batchSize) {
+      const batch = chunks.slice(i, i + batchSize);
+      const embeddings = await embedBatch(batch.map((c) => c.content));
+
+      if (embeddings.length !== batch.length) {
+        throw new Error('Embedding batch size mismatch');
+      }
+
+      embeddings.forEach((embedding, idx) => {
+        const chunk = batch[idx];
+        chunkRecords.push({
+          // Prisma's @default(cuid()) is client-side and does not apply to raw
+          // SQL inserts, so generate a unique id here (crypto is built-in).
+          id: crypto.randomUUID(),
+          documentId,
+          content: chunk.content,
+          embedding,
+          chunkIndex: chunk.chunkIndex,
+          pageNumber: chunk.pageNumber ?? null,
+          tokenCount: chunk.tokenCount ?? null,
+        });
+      });
+    }
+
+    await prisma.$transaction(async (tx) => {
+      // `embedding` is an Unsupported("vector(1536)") column which Prisma's
+      // createMany cannot write, so insert via parameterized raw SQL instead.
+      await tx.$executeRaw`
+        INSERT INTO "Chunk" (id, "documentId", content, "chunkIndex", "pageNumber", "tokenCount", embedding, "createdAt")
+        VALUES ${Prisma.join(
+          chunkRecords.map(
+            (c) => Prisma.sql`(
+              ${c.id}, ${c.documentId}, ${c.content}, ${c.chunkIndex},
+              ${c.pageNumber}, ${c.tokenCount},
+              ${'[' + c.embedding.join(',') + ']'}::vector, NOW()
+            )`
+          )
+        )}
+      `;
+      await tx.document.update({
+        where: { id: documentId },
+        data: {
+          pageCount: parsed.pageCount,
+          totalTokens,
+          truncated,
+          processingStatus: 'COMPLETED',
+          processingError: null,
+        },
+      });
+    });
   } catch (err) {
     await prisma.document.update({
       where: { id: documentId },
@@ -33,52 +90,6 @@ async function processDocument({ documentId, filePath }) {
     });
     throw err;
   }
-
-  const { chunks, truncated, totalTokens } = chunkText(parsed.text);
-  if (chunks.length === 0) {
-    await prisma.document.update({
-      where: { id: documentId },
-      data: { processingStatus: 'FAILED', processingError: 'No usable text chunks found.' },
-    });
-    throw new Error('No usable text chunks found.');
-  }
-
-  // Generate embeddings in batches.
-  const batchSize = 96;
-  const chunkRecords = [];
-  for (let i = 0; i < chunks.length; i += batchSize) {
-    const batch = chunks.slice(i, i + batchSize);
-    const embeddings = await embedBatch(batch.map((c) => c.content));
-
-    if (embeddings.length !== batch.length) {
-      throw new Error('Embedding batch size mismatch');
-    }
-
-    embeddings.forEach((embedding, idx) => {
-      const chunk = batch[idx];
-      chunkRecords.push({
-        documentId,
-        content: chunk.content,
-        embedding,
-        chunkIndex: chunk.chunkIndex,
-        tokenCount: chunk.tokenCount,
-      });
-    });
-  }
-
-  await prisma.$transaction(async (tx) => {
-    await tx.chunk.createMany({ data: chunkRecords });
-    await tx.document.update({
-      where: { id: documentId },
-      data: {
-        pageCount: parsed.pageCount,
-        totalTokens,
-        truncated,
-        processingStatus: 'COMPLETED',
-        processingError: null,
-      },
-    });
-  });
 }
 
 /**
@@ -123,11 +134,25 @@ export default async function handler(req, res) {
     return sendError(res, 404, 'Document not found');
   }
 
-  if (document.processingStatus === 'PROCESSING') {
-    return sendError(res, 409, 'Document is already being processed');
-  }
+  // Atomically claim the document for processing. The conditional update
+  // prevents two concurrent requests from both passing the status check.
+  const claimed = await prisma.document.updateMany({
+    where: {
+      id: document.id,
+      userId: session.user.id,
+      processingStatus: { in: ['PENDING', 'FAILED'] },
+    },
+    data: { processingStatus: 'PROCESSING' },
+  });
 
-  if (document.processingStatus === 'COMPLETED') {
+  if (claimed.count === 0) {
+    const current = await prisma.document.findUnique({
+      where: { id: document.id },
+      select: { processingStatus: true },
+    });
+    if (current?.processingStatus === 'PROCESSING') {
+      return sendError(res, 409, 'Document is already being processed');
+    }
     return sendError(res, 409, 'Document has already been processed');
   }
 
@@ -149,13 +174,14 @@ export default async function handler(req, res) {
       status: updated?.processingStatus,
       error: updated?.processingError,
     });
-  } finally {
-    // Best-effort cleanup of the temporary file.
-    try {
-      await fs.unlink(filePath);
-    } catch {
-      // ignore cleanup errors
-    }
+  }
+
+  // Only delete the temp file on success; a FAILED document must keep its
+  // file so that processing can be retried.
+  try {
+    await fs.unlink(filePath);
+  } catch {
+    // ignore cleanup errors
   }
 
   const finalDocument = await prisma.document.findUnique({

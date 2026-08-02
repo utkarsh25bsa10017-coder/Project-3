@@ -28,7 +28,11 @@ export default function SignInPage() {
     setIsLoading(false);
 
     if (result?.error) {
-      setError(result.error);
+      setError(
+        result.error === 'CredentialsSignin'
+          ? 'Invalid email or password.'
+          : 'Something went wrong. Please try again.'
+      );
       return;
     }
 

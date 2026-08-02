@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useSession } from 'next-auth/react';
 import { useRouter } from 'next/router';
 import Link from 'next/link';
@@ -7,6 +7,20 @@ import { Spinner } from '../../components/ui/Spinner';
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
 import { ArrowLeft, Send, AlertTriangle } from 'lucide-react';
+
+async function parseJsonResponse(res) {
+  if (!res.ok) {
+    let message = `Request failed (status ${res.status})`;
+    try {
+      const body = await res.json();
+      if (body?.error?.message) message = body.error.message;
+    } catch {
+      // Ignore JSON parse errors and keep the generic message.
+    }
+    throw new Error(message);
+  }
+  return res.json();
+}
 
 export default function ChatDocPage() {
   const { data: session, status } = useSession({ required: true });
@@ -23,30 +37,32 @@ export default function ChatDocPage() {
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
 
-  const fetchChat = async () => {
+  const fetchChat = useCallback(async (signal) => {
     if (!docId) return;
     try {
       setLoading(true);
       setError(null);
-      const res = await fetch(`/api/chat/${docId}`);
-      const data = await res.json();
+      const res = await fetch(`/api/chat/${docId}`, { signal });
+      const data = await parseJsonResponse(res);
       if (!data.success) {
         throw new Error(data.error?.message || 'Failed to load chat');
       }
       setDocument(data.document);
       setMessages(data.messages);
     } catch (err) {
+      if (err.name === 'AbortError') return;
       setError(err.message);
     } finally {
       setLoading(false);
     }
-  };
+  }, [docId]);
 
   useEffect(() => {
-    if (status === 'authenticated' && docId) {
-      fetchChat();
-    }
-  }, [status, docId]);
+    if (status !== 'authenticated' || !docId) return;
+    const controller = new AbortController();
+    fetchChat(controller.signal);
+    return () => controller.abort();
+  }, [status, docId, fetchChat]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -74,7 +90,7 @@ export default function ChatDocPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ documentId: docId, message: userMessage }),
       });
-      const data = await res.json();
+      const data = await parseJsonResponse(res);
 
       if (!data.success) {
         throw new Error(data.error?.message || 'Failed to get a response');
@@ -112,13 +128,14 @@ export default function ChatDocPage() {
   }
 
   return (
-    <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-6 h-[calc(100vh-4rem)] flex flex-col">
+    <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-6 h-[calc(100vh-4rem-16.5rem)] flex flex-col">
       <div className="flex items-center gap-3 mb-4">
-        <Link href="/documents">
-          <Button variant="ghost" size="sm">
-            <ArrowLeft className="w-4 h-4" />
-            Back
-          </Button>
+        <Link
+          href="/documents"
+          className="inline-flex items-center justify-center gap-2 font-medium rounded-lg transition focus:outline-none focus:ring-2 focus:ring-offset-2 bg-transparent text-slate-600 hover:bg-slate-100 focus:ring-slate-300 px-3 py-1.5 text-sm"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          Back
         </Link>
         <div className="min-w-0">
           <h1 className="text-xl font-bold text-slate-900 truncate">

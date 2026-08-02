@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useSession } from 'next-auth/react';
 import { useRouter } from 'next/router';
 import PdfUploader from '../components/PdfUploader';
@@ -7,6 +7,20 @@ import { Spinner } from '../components/ui/Spinner';
 import { Alert } from '../components/ui/Alert';
 import { Button } from '../components/ui/Button';
 import { RefreshCw, FileText } from 'lucide-react';
+
+async function parseJsonResponse(res) {
+  if (!res.ok) {
+    let message = `Request failed (status ${res.status})`;
+    try {
+      const body = await res.json();
+      if (body?.error?.message) message = body.error.message;
+    } catch {
+      // Ignore JSON parse errors and keep the generic message.
+    }
+    throw new Error(message);
+  }
+  return res.json();
+}
 
 export default function DocumentsPage() {
   const { data: session, status } = useSession({ required: true });
@@ -20,28 +34,31 @@ export default function DocumentsPage() {
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState(null);
 
-  const fetchDocuments = async () => {
+  const fetchDocuments = useCallback(async (signal) => {
     try {
       setLoading(true);
       setError(null);
-      const res = await fetch('/api/documents');
-      const data = await res.json();
+      setSuccess(null);
+      const res = await fetch('/api/documents', { signal });
+      const data = await parseJsonResponse(res);
       if (!data.success) {
         throw new Error(data.error?.message || 'Failed to load documents');
       }
       setDocuments(data.documents);
     } catch (err) {
+      if (err.name === 'AbortError') return;
       setError(err.message);
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    if (status === 'authenticated') {
-      fetchDocuments();
-    }
-  }, [status]);
+    if (status !== 'authenticated') return;
+    const controller = new AbortController();
+    fetchDocuments(controller.signal);
+    return () => controller.abort();
+  }, [status, fetchDocuments]);
 
   const handleUpload = async (file) => {
     setUploading(true);
@@ -56,7 +73,7 @@ export default function DocumentsPage() {
         method: 'POST',
         body: formData,
       });
-      const data = await res.json();
+      const data = await parseJsonResponse(res);
 
       if (!data.success) {
         throw new Error(data.error?.message || 'Upload failed');
@@ -71,7 +88,7 @@ export default function DocumentsPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ documentId: data.document.id }),
       });
-      const processData = await processRes.json();
+      const processData = await parseJsonResponse(processRes);
 
       if (!processData.success) {
         throw new Error(processData.error?.message || 'Processing failed');
@@ -82,8 +99,10 @@ export default function DocumentsPage() {
       if (processData.warning) {
         setSuccess(processData.warning);
       }
+      return true;
     } catch (err) {
       setError(err.message);
+      return false;
     } finally {
       setUploading(false);
       setProcessingId(null);
@@ -94,10 +113,11 @@ export default function DocumentsPage() {
     if (!confirm('Are you sure you want to delete this document?')) return;
     setDeletingId(docId);
     setError(null);
+    setSuccess(null);
 
     try {
       const res = await fetch(`/api/documents/${docId}`, { method: 'DELETE' });
-      const data = await res.json();
+      const data = await parseJsonResponse(res);
       if (!data.success) {
         throw new Error(data.error?.message || 'Failed to delete document');
       }
@@ -129,7 +149,7 @@ export default function DocumentsPage() {
         </div>
         <Button
           variant="secondary"
-          onClick={fetchDocuments}
+          onClick={() => fetchDocuments()}
           disabled={loading}
           className="self-start md:self-auto"
         >

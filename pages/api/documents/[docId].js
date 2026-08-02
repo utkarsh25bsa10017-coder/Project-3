@@ -5,6 +5,23 @@ const { authOptions } = require('../auth/[...nextauth]');
 const { prisma } = require('../../../lib/prisma');
 const { getDocumentById, deleteDocument } = require('../../../lib/db');
 const { sendError } = require('../../../lib/errors');
+const { checkRateLimit, getRateLimitKey } = require('../../../lib/rateLimit');
+const { documentIdParamSchema } = require('../../../lib/validation');
+
+// Only these Document fields are safe to expose to clients (never userId).
+function toSafeDocument(document) {
+  return {
+    id: document.id,
+    title: document.title,
+    fileSize: document.fileSize,
+    pageCount: document.pageCount,
+    totalTokens: document.totalTokens,
+    truncated: document.truncated,
+    processingStatus: document.processingStatus,
+    processingError: document.processingError,
+    createdAt: document.createdAt,
+  };
+}
 
 /**
  * @param {import('next').NextApiRequest} req
@@ -16,17 +33,32 @@ export default async function handler(req, res) {
     return sendError(res, 401, 'You must be signed in');
   }
 
-  const { docId } = req.query;
-  if (!docId || typeof docId !== 'string') {
-    return sendError(res, 400, 'Document id is required');
+  let docId;
+  try {
+    docId = documentIdParamSchema.parse(req.query).docId;
+  } catch (err) {
+    const issues = err?.issues?.map((issue) => `${issue.path.join('.')}: ${issue.message}`);
+    return sendError(res, 400, 'Invalid document id', { issues });
   }
 
   if (req.method === 'GET') {
+    const rateLimit = checkRateLimit({
+      key: getRateLimitKey(req, 'documents:get', session.user.id),
+      limit: 60,
+      windowMs: Number(process.env.RATE_LIMIT_WINDOW_MS || '60000'),
+    });
+
+    if (!rateLimit.allowed) {
+      return sendError(res, 429, 'Too many requests. Please slow down.', {
+        resetAt: rateLimit.resetAt,
+      });
+    }
+
     const document = await getDocumentById(docId, session.user.id);
     if (!document) {
       return sendError(res, 404, 'Document not found');
     }
-    return res.status(200).json({ success: true, document });
+    return res.status(200).json({ success: true, document: toSafeDocument(document) });
   }
 
   if (req.method === 'DELETE') {

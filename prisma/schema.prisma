@@ -108,7 +108,7 @@ model Chunk {
   createdAt DateTime @default(now())
 
   @@index([documentId])
-  @@index([chunkIndex])
+  @@index([documentId, chunkIndex])
 }
 
 model Message {

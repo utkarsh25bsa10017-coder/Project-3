@@ -27,7 +27,13 @@ async function parseForm(req) {
     uploadDir,
     multiples: false,
     filter({ mimetype }) {
-      return mimetype === 'application/pdf';
+      if (mimetype !== 'application/pdf') {
+        // Throw a recognizable error so the handler can return 415.
+        const err = new Error('Only PDF files are allowed.');
+        err.code = 'UNSUPPORTED_FILE_TYPE';
+        throw err;
+      }
+      return true;
     },
   });
 
@@ -82,7 +88,7 @@ export default async function handler(req, res) {
         { maxSizeBytes: MAX_UPLOAD_SIZE_BYTES }
       );
     }
-    if (err.message?.includes('mimetype')) {
+    if (err.code === 'UNSUPPORTED_FILE_TYPE') {
       return sendError(res, 415, 'Only PDF files are allowed.');
     }
     return sendError(res, 400, `Upload failed: ${err.message}`);
@@ -93,6 +99,31 @@ export default async function handler(req, res) {
 
   if (!uploadedFile) {
     return sendError(res, 400, 'No file was uploaded.');
+  }
+
+  // Verify the PDF magic bytes — never trust the client-supplied mimetype.
+  let isPdf = false;
+  let fileHandle;
+  try {
+    fileHandle = await fs.open(uploadedFile.filepath, 'r');
+    const header = Buffer.alloc(5);
+    const { bytesRead } = await fileHandle.read(header, 0, 5, 0);
+    isPdf = bytesRead === 5 && header.toString('ascii') === '%PDF-';
+  } catch {
+    isPdf = false;
+  } finally {
+    if (fileHandle) {
+      await fileHandle.close();
+    }
+  }
+
+  if (!isPdf) {
+    try {
+      await fs.unlink(uploadedFile.filepath);
+    } catch {
+      // ignore cleanup errors
+    }
+    return sendError(res, 415, 'The uploaded file is not a valid PDF.');
   }
 
   const originalName = uploadedFile.originalFilename || 'document.pdf';

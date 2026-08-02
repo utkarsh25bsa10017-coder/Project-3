@@ -1,24 +1,18 @@
-const NextAuth = require('next-auth');
+const NextAuth = require('next-auth').default;
 const CredentialsProvider = require('next-auth/providers/credentials');
 const bcrypt = require('bcryptjs');
 const { prisma } = require('../../../lib/prisma');
 
-// Fall back to a built-in secret so a missing env var never crashes the
-// serverless function (this previously caused /api/auth/error?error=Configuration).
-// Set NEXTAUTH_SECRET in your environment for real security.
-const secret =
-  process.env.NEXTAUTH_SECRET || 'docuchat-insecure-fallback-secret-change-me';
-
-if (!process.env.NEXTAUTH_SECRET) {
-  // eslint-disable-next-line no-console
-  console.warn(
-    '[next-auth] NEXTAUTH_SECRET is not set; using an insecure fallback. ' +
-      'Set NEXTAUTH_SECRET in your environment variables.'
+// NEXTAUTH_SECRET must be provided via the environment. Fail fast in
+// production rather than running with an unset (insecure) secret.
+if (process.env.NODE_ENV === 'production' && !process.env.NEXTAUTH_SECRET) {
+  throw new Error(
+    'NEXTAUTH_SECRET environment variable is required in production'
   );
 }
 
 const authOptions = {
-  secret,
+  secret: process.env.NEXTAUTH_SECRET,
   session: {
     strategy: 'jwt',
     maxAge: 30 * 24 * 60 * 60, // 30 days

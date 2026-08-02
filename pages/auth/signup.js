@@ -1,9 +1,23 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
 import { Button } from '../../components/ui/Button';
 import { Alert } from '../../components/ui/Alert';
 import { User, Mail, Lock } from 'lucide-react';
+
+async function parseJsonResponse(res) {
+  if (!res.ok) {
+    let message = `Request failed (status ${res.status})`;
+    try {
+      const body = await res.json();
+      if (body?.error?.message) message = body.error.message;
+    } catch {
+      // Ignore JSON parse errors and keep the generic message.
+    }
+    throw new Error(message);
+  }
+  return res.json();
+}
 
 export default function SignUpPage() {
   const router = useRouter();
@@ -13,6 +27,13 @@ export default function SignUpPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState(false);
+  const redirectTimer = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (redirectTimer.current) clearTimeout(redirectTimer.current);
+    };
+  }, []);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -25,14 +46,14 @@ export default function SignUpPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name, email, password }),
       });
-      const data = await res.json();
+      const data = await parseJsonResponse(res);
 
       if (!data.success) {
         throw new Error(data.error?.message || 'Sign-up failed');
       }
 
       setSuccess(true);
-      setTimeout(() => {
+      redirectTimer.current = setTimeout(() => {
         router.push('/auth/signin');
       }, 1500);
     } catch (err) {
