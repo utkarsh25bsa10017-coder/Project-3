@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const fs = require('fs/promises');
+const os = require('os');
 const path = require('path');
 const { Prisma } = require('@prisma/client');
 const { getServerSession } = require('next-auth');
@@ -11,6 +12,9 @@ const { processRequestSchema } = require('../../lib/validation');
 const { parsePdf } = require('../../lib/pdfParser');
 const { chunkText } = require('../../lib/chunker');
 const { embedBatch } = require('../../lib/embedder');
+
+// Allow up to 60s on Vercel — PDF parsing and embedding can exceed the 10s default.
+export const maxDuration = 60;
 
 /**
  * Process a pending PDF document: chunk, embed, and persist chunks.
@@ -80,6 +84,9 @@ async function processDocument({ documentId, filePath }) {
           truncated,
           processingStatus: 'COMPLETED',
           processingError: null,
+          // The chunks are the durable record now — drop the stored PDF bytes
+          // to save database space. On failure fileData is kept so retries work.
+          fileData: null,
         },
       });
     });
@@ -156,7 +163,18 @@ export default async function handler(req, res) {
     return sendError(res, 409, 'Document has already been processed');
   }
 
-  const filePath = path.join(process.cwd(), 'tmp', 'uploads', `${document.id}.pdf`);
+  // Prefer the PDF bytes stored in the database (works on serverless where the
+  // filesystem is ephemeral). parsePdf needs a path, so write a scratch copy to
+  // the OS temp dir. Fall back to the local disk path for older dev uploads.
+  let filePath;
+  let tempCopyPath = null;
+  if (document.fileData) {
+    tempCopyPath = path.join(os.tmpdir(), `${document.id}.pdf`);
+    await fs.writeFile(tempCopyPath, document.fileData);
+    filePath = tempCopyPath;
+  } else {
+    filePath = path.join(process.cwd(), 'tmp', 'uploads', `${document.id}.pdf`);
+  }
 
   try {
     await processDocument({ documentId: document.id, filePath });
@@ -174,14 +192,27 @@ export default async function handler(req, res) {
       status: updated?.processingStatus,
       error: updated?.processingError,
     });
+  } finally {
+    // The os.tmpdir() copy is just a scratch file — the durable bytes live in
+    // the database — so always remove it, whether processing failed or not.
+    if (tempCopyPath) {
+      try {
+        await fs.unlink(tempCopyPath);
+      } catch {
+        // ignore cleanup errors
+      }
+    }
   }
 
   // Only delete the temp file on success; a FAILED document must keep its
-  // file so that processing can be retried.
-  try {
-    await fs.unlink(filePath);
-  } catch {
-    // ignore cleanup errors
+  // file so that processing can be retried. Not needed when the database
+  // copy was used (its scratch file was already removed above).
+  if (!tempCopyPath) {
+    try {
+      await fs.unlink(filePath);
+    } catch {
+      // ignore cleanup errors
+    }
   }
 
   const finalDocument = await prisma.document.findUnique({

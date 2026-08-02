@@ -9,6 +9,9 @@ const { searchChunks } = require('../../lib/vectorSearch');
 const { getAnswer } = require('../../lib/claudeRAG');
 const { listMessagesForDocument } = require('../../lib/db');
 
+// Allow up to 60s on Vercel — embedding and Claude calls can exceed the 10s default.
+export const maxDuration = 60;
+
 export const config = {
   api: {
     bodyParser: {

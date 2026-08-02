@@ -80,6 +80,7 @@ model Document {
   truncated        Boolean         @default(false)
   processingStatus DocumentStatus  @default(PENDING)
   processingError  String?         @db.Text
+  fileData         Bytes?
 
   userId String
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)

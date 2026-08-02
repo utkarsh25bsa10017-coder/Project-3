@@ -126,6 +126,10 @@ export default async function handler(req, res) {
     return sendError(res, 415, 'The uploaded file is not a valid PDF.');
   }
 
+  // Read the PDF bytes so they can be stored in the database — the local
+  // filesystem is ephemeral on serverless platforms like Vercel.
+  const fileData = await fs.readFile(uploadedFile.filepath);
+
   const originalName = uploadedFile.originalFilename || 'document.pdf';
   const fileSize = uploadedFile.size;
 
@@ -146,6 +150,7 @@ export default async function handler(req, res) {
       data: {
         title: originalName,
         fileSize,
+        fileData,
         userId: session.user.id,
         processingStatus: 'PENDING',
       },

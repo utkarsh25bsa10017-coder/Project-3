@@ -101,5 +101,5 @@ styles/              # Tailwind entry CSS
 
 ## Notes
 
-- Uploaded files are temporarily stored in `tmp/uploads/` on local disk. This works for local development and single-server deployments, but serverless platforms like Vercel have no persistent filesystem — replace this with an object store (S3, R2, etc.) or process uploads in a background job queue for those deployments.
+- Uploaded PDFs are stored directly in the database (a `bytea` column on the `Document` model) until processing completes, so the app works on serverless platforms like Vercel where the filesystem is ephemeral. For very large scale, an object store (S3, R2, etc.) would be a better fit.
 - The in-memory rate limiter works for single-instance deployments. For multi-instance production environments, replace it with a Redis-backed store such as Upstash Redis.
