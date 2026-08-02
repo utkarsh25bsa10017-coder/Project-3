@@ -1,5 +1,5 @@
 const NextAuth = require('next-auth').default;
-const CredentialsProvider = require('next-auth/providers/credentials');
+const CredentialsProvider = require('next-auth/providers/credentials').default;
 const bcrypt = require('bcryptjs');
 const { prisma } = require('../../../lib/prisma');
 
@@ -83,5 +83,5 @@ const authOptions = {
   },
 };
 
-module.exports = NextAuth(authOptions);
-module.exports.authOptions = authOptions;
+export default NextAuth(authOptions);
+export { authOptions };
